@@ -203,7 +203,7 @@ func TestSync_HTTPAuth(t *testing.T) {
 }
 
 func TestSync_DisableUnpackStripsQueryAndFragmentFromFileName(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, err := w.Write([]byte("plain content"))
 		require.NoError(t, err)
@@ -243,14 +243,15 @@ func TestSync_UnpacksArchiveWithLongQueryString(t *testing.T) {
 	require.NoError(t, tarWriter.Close())
 	require.NoError(t, gzipWriter.Close())
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, err := w.Write(archive.Bytes())
 		require.NoError(t, err)
 	}))
 	defer srv.Close()
 
-	longQuery := "X-Amz-Signature=" + strings.Repeat("a", 300)
+	const signatureLength = 300
+	longQuery := "X-Amz-Signature=" + strings.Repeat("a", signatureLength)
 	subject := vendirhttp.NewSync(ctlconf.DirectoryContentsHTTP{
 		URL: srv.URL + "/release.tgz?" + longQuery,
 	}, fakeRefFetcher{})
