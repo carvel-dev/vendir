@@ -28,6 +28,10 @@ func NewArchive(path string, fallbackOnPlain bool, fallbackOnPlainURL string) Ar
 }
 
 func (t Archive) Unpack(dstPath string) (bool, error) {
+	if err := os.MkdirAll(dstPath, defaultDirPermissions); err != nil {
+		return true, fmt.Errorf("Making destination dir: %s", err)
+	}
+
 	contentExtractorFuncs := []func(string, string) (bool, error){
 		t.tryZip,
 		t.tryTgz,
@@ -49,9 +53,16 @@ func (t Archive) Unpack(dstPath string) (bool, error) {
 }
 
 func (t Archive) writeIntoFile(srcFile io.Reader, dstPath, additionalPath string) error {
-	dstFilePath := filepath.Join(dstPath, additionalPath)
+	dstFilePath, err := ScopedPath(dstPath, additionalPath)
+	if err != nil {
+		return fmt.Errorf("Scoping archive entry path: %s", err)
+	}
 
-	err := os.MkdirAll(filepath.Dir(dstFilePath), defaultDirPermissions)
+	if err := validatePathWithin(dstPath, dstFilePath); err != nil {
+		return err
+	}
+
+	err = os.MkdirAll(filepath.Dir(dstFilePath), defaultDirPermissions)
 	if err != nil {
 		return fmt.Errorf("Making intermediate dir: %s", err)
 	}
@@ -179,11 +190,22 @@ func (t Archive) tryTarWithGzip(path, dstPath string, gzipped bool) (bool, error
 }
 
 func createSymlink(dstPath, symlinkPath, targetPath string) error {
-	fullSymlinkPath := filepath.Join(dstPath, symlinkPath)
+	fullSymlinkPath, err := ScopedPath(dstPath, symlinkPath)
+	if err != nil {
+		return fmt.Errorf("scoping symlink path: %s", err)
+	}
 
-	err := os.MkdirAll(filepath.Dir(fullSymlinkPath), defaultDirPermissions)
+	if err := validatePathWithin(dstPath, fullSymlinkPath); err != nil {
+		return err
+	}
+
+	err = os.MkdirAll(filepath.Dir(fullSymlinkPath), defaultDirPermissions)
 	if err != nil {
 		return fmt.Errorf("making intermediate dir for symlink: %s", err)
+	}
+
+	if err := validateSymlinkTarget(dstPath, fullSymlinkPath, targetPath); err != nil {
+		return err
 	}
 
 	err = os.Symlink(targetPath, fullSymlinkPath)
@@ -192,6 +214,78 @@ func createSymlink(dstPath, symlinkPath, targetPath string) error {
 	}
 
 	return nil
+}
+
+// validateSymlinkTarget checks that the symlink target resolves within the
+// extraction destination. Relative symlink targets are interpreted relative
+// to the resolved directory containing the symlink, matching filesystem semantics.
+func validateSymlinkTarget(dstPath, fullSymlinkPath, targetPath string) error {
+	resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(fullSymlinkPath))
+	if err != nil {
+		return fmt.Errorf("resolving symlink parent: %s", err)
+	}
+
+	target := filepath.Clean(targetPath)
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(resolvedParent, target)
+	}
+
+	if err := validatePathWithin(dstPath, target); err != nil {
+		return fmt.Errorf("invalid symlink target outside destination: %s", targetPath)
+	}
+	return nil
+}
+
+// validatePathWithin verifies that path is lexically contained in rootPath
+// and that every existing ancestor resolves within rootPath. The resolution
+// check prevents archive entries from escaping through symlinks already
+// present in the extraction tree.
+func validatePathWithin(rootPath, path string) error {
+	rootAbs, err := filepath.Abs(rootPath)
+	if err != nil {
+		return fmt.Errorf("resolving destination path: %s", err)
+	}
+	rootResolved, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return fmt.Errorf("resolving destination symlinks: %s", err)
+	}
+
+	pathAbs, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolving archive entry path: %s", err)
+	}
+	if !pathWithin(rootAbs, pathAbs) && !pathWithin(rootResolved, pathAbs) {
+		return fmt.Errorf("invalid archive entry path outside destination: %s", path)
+	}
+
+	existing := pathAbs
+	for {
+		_, err := os.Lstat(existing)
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("checking archive entry path: %s", err)
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return fmt.Errorf("archive entry path has no existing ancestor: %s", path)
+		}
+		existing = parent
+	}
+
+	resolved, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return fmt.Errorf("resolving archive entry symlinks: %s", err)
+	}
+	if !pathWithin(rootResolved, resolved) {
+		return fmt.Errorf("archive entry path escapes destination through symlink: %s", path)
+	}
+	return nil
+}
+
+func pathWithin(root, path string) bool {
+	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
 func (t Archive) tryPlain(path, dstPath string) error {
