@@ -204,7 +204,8 @@ func createSymlink(dstPath, symlinkPath, targetPath string) error {
 		return fmt.Errorf("making intermediate dir for symlink: %s", err)
 	}
 
-	if err := validateSymlinkTarget(dstPath, fullSymlinkPath, targetPath); err != nil {
+	err = validateSymlinkTarget(dstPath, fullSymlinkPath, targetPath)
+	if err != nil {
 		return err
 	}
 
@@ -218,7 +219,8 @@ func createSymlink(dstPath, symlinkPath, targetPath string) error {
 
 // validateSymlinkTarget checks that the symlink target resolves within the
 // extraction destination. Relative symlink targets are interpreted relative
-// to the resolved directory containing the symlink, matching filesystem semantics.
+// to the resolved directory containing the symlink, matching filesystem
+// semantics.
 func validateSymlinkTarget(dstPath, fullSymlinkPath, targetPath string) error {
 	resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(fullSymlinkPath))
 	if err != nil {
@@ -231,7 +233,8 @@ func validateSymlinkTarget(dstPath, fullSymlinkPath, targetPath string) error {
 	}
 
 	if err := validatePathWithin(dstPath, target); err != nil {
-		return fmt.Errorf("invalid symlink target outside destination: %s", targetPath)
+		return fmt.Errorf(
+			"invalid symlink target outside destination: %s", targetPath)
 	}
 	return nil
 }
@@ -241,13 +244,9 @@ func validateSymlinkTarget(dstPath, fullSymlinkPath, targetPath string) error {
 // check prevents archive entries from escaping through symlinks already
 // present in the extraction tree.
 func validatePathWithin(rootPath, path string) error {
-	rootAbs, err := filepath.Abs(rootPath)
+	rootAbs, rootResolved, err := resolveRoot(rootPath)
 	if err != nil {
-		return fmt.Errorf("resolving destination path: %s", err)
-	}
-	rootResolved, err := filepath.EvalSymlinks(rootAbs)
-	if err != nil {
-		return fmt.Errorf("resolving destination symlinks: %s", err)
+		return err
 	}
 
 	pathAbs, err := filepath.Abs(path)
@@ -255,23 +254,31 @@ func validatePathWithin(rootPath, path string) error {
 		return fmt.Errorf("resolving archive entry path: %s", err)
 	}
 	if !pathWithin(rootAbs, pathAbs) && !pathWithin(rootResolved, pathAbs) {
-		return fmt.Errorf("invalid archive entry path outside destination: %s", path)
+		return fmt.Errorf(
+			"invalid archive entry path outside destination: %s", path)
 	}
 
-	existing := pathAbs
-	for {
-		_, err := os.Lstat(existing)
-		if err == nil {
-			break
-		}
-		if !os.IsNotExist(err) {
-			return fmt.Errorf("checking archive entry path: %s", err)
-		}
-		parent := filepath.Dir(existing)
-		if parent == existing {
-			return fmt.Errorf("archive entry path has no existing ancestor: %s", path)
-		}
-		existing = parent
+	return validateExistingAncestor(rootResolved, pathAbs, path)
+}
+
+func resolveRoot(rootPath string) (rootAbs, rootResolved string, err error) {
+	rootAbs, err = filepath.Abs(rootPath)
+	if err != nil {
+		return "", "", fmt.Errorf("resolving destination path: %s", err)
+	}
+	rootResolved, err = filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return "", "", fmt.Errorf("resolving destination symlinks: %s", err)
+	}
+	return rootAbs, rootResolved, nil
+}
+
+func validateExistingAncestor(
+	rootResolved, pathAbs, originalPath string,
+) error {
+	existing, err := nearestExistingAncestor(pathAbs)
+	if err != nil {
+		return fmt.Errorf("checking archive entry path: %s", err)
 	}
 
 	resolved, err := filepath.EvalSymlinks(existing)
@@ -279,13 +286,34 @@ func validatePathWithin(rootPath, path string) error {
 		return fmt.Errorf("resolving archive entry symlinks: %s", err)
 	}
 	if !pathWithin(rootResolved, resolved) {
-		return fmt.Errorf("archive entry path escapes destination through symlink: %s", path)
+		return fmt.Errorf(
+			"archive entry path escapes destination through symlink: %s",
+			originalPath)
 	}
 	return nil
 }
 
+func nearestExistingAncestor(path string) (string, error) {
+	existing := path
+	for {
+		_, err := os.Lstat(existing)
+		if err == nil {
+			return existing, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return "", fmt.Errorf("no existing ancestor: %s", path)
+		}
+		existing = parent
+	}
+}
+
 func pathWithin(root, path string) bool {
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
+	return path == root ||
+		strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
 func (t Archive) tryPlain(path, dstPath string) error {
