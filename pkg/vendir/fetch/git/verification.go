@@ -187,14 +187,7 @@ func (v Verification) readObject(ref string) (signedObj, error) {
 
 func (v Verification) extractCommitSignature(obj string) (signedObj, error) {
 	// TODO deal with gpgsig-sha256
-	sectionReader := lineSectionReader{
-		// sig is in the gpgsig key
-		StartLine:   "gpgsig -----BEGIN PGP SIGNATURE-----",
-		EndLine:     " -----END PGP SIGNATURE-----",
-		Description: "PGP SIGNATURE",
-	}
-
-	nonSig, sig, err := sectionReader.Read(obj, true)
+	nonSig, sig, err := commitSignatureSection(obj)
 	if err != nil {
 		return signedObj{}, fmt.Errorf("Expected to find commit signature: %s", err)
 	}
@@ -203,6 +196,53 @@ func (v Verification) extractCommitSignature(obj string) (signedObj, error) {
 	sig = strings.Replace(sig, "\n ", "\n", -1) // indents
 
 	return signedObj{Contents: nonSig, Signature: sig}, nil
+}
+
+// commitSignatureSection removes only the gpgsig header and its continuation
+// lines. Unlike a tag signature, the commit signature can be preceded by a
+// mergetag header whose embedded tag signature has the same indented end
+// marker; that embedded content is part of the signed payload and must be
+// preserved rather than interpreted as the end of gpgsig.
+func commitSignatureSection(obj string) (string, string, error) {
+	const startLine = "gpgsig -----BEGIN PGP SIGNATURE-----"
+	const endLine = " -----END PGP SIGNATURE-----"
+
+	var outsideLines, sectionLines []string
+	inSection := false
+	closed := false
+
+	for _, line := range strings.Split(obj, "\n") {
+		if !inSection {
+			if line == startLine {
+				if len(sectionLines) > 0 {
+					return "", "", fmt.Errorf("Expected section to be closed before opening")
+				}
+				inSection = true
+				sectionLines = append(sectionLines, line)
+				continue
+			}
+			outsideLines = append(outsideLines, line)
+			continue
+		}
+
+		if !strings.HasPrefix(line, " ") {
+			return "", "", fmt.Errorf("Expected signature continuation line to be indented")
+		}
+		sectionLines = append(sectionLines, line)
+		if line == endLine {
+			inSection = false
+			closed = true
+		}
+	}
+
+	if inSection {
+		return "", "", fmt.Errorf("Expected section to be closed before ending")
+	}
+	if !closed {
+		return "", "", fmt.Errorf("Expected to find section 'PGP SIGNATURE', but none was found")
+	}
+
+	return strings.Join(outsideLines, "\n"), strings.Join(sectionLines, "\n"), nil
 }
 
 func (v Verification) extractTagSignature(obj string) (signedObj, error) {
