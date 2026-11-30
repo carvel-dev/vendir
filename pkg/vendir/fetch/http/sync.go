@@ -88,7 +88,8 @@ func (t *Sync) downloadFile(dst io.Writer) error {
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("Initiating URL download: %s", err)
+		return fmt.Errorf("Initiating URL download: %s",
+			ctlfetch.RequestError(err))
 	}
 
 	defer resp.Body.Close()

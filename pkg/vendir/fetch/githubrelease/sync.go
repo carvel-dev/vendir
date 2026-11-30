@@ -329,7 +329,7 @@ func (d Sync) downloadAPIResponse(url string, authToken string) ([]byte, error) 
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return bs, err
+		return bs, ctlfetch.RequestError(err)
 	}
 	defer resp.Body.Close()
 
@@ -369,7 +369,7 @@ func (d Sync) downloadFile(url, dstPath, authToken string) error {
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return ctlfetch.RequestError(err)
 	}
 	defer resp.Body.Close()
 
