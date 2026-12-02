@@ -9,6 +9,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	gourl "net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -46,8 +47,22 @@ func (t *Sync) Sync(dstPath string, tempArea ctlfetch.TempArea) (ctlconf.LockDir
 		return lockConf, fmt.Errorf("Downloading URL: %s", err)
 	}
 
+	parsedURL, err := gourl.Parse(t.opts.URL)
+	if err != nil {
+		tmpFile.Close()
+		return lockConf, fmt.Errorf("Parsing URL: %s", err)
+	}
+
+	fileName := path.Base(parsedURL.Path)
+	if fileName == "." || fileName == "/" {
+		fileName = parsedURL.Host
+	}
+	if fileName == "" {
+		fileName = "content"
+	}
+
 	incomingTmpPath := filepath.Dir(tmpFile.Name())
-	archivePath := filepath.Join(incomingTmpPath, path.Base(t.opts.URL))
+	archivePath := filepath.Join(incomingTmpPath, fileName)
 	tmpFile.Close()
 	err = os.Rename(tmpFile.Name(), archivePath)
 	if err != nil {

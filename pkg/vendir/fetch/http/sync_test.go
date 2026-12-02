@@ -4,11 +4,15 @@
 package http_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	ctlconf "carvel.dev/vendir/pkg/vendir/config"
@@ -196,4 +200,71 @@ func TestSync_HTTPAuth(t *testing.T) {
 			require.Equal(t, test.expectedBody, string(bs))
 		})
 	}
+}
+
+func TestSync_DisableUnpackStripsQueryAndFragmentFromFileName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, err := w.Write([]byte("plain content"))
+		require.NoError(t, err)
+	}))
+	defer srv.Close()
+
+	subject := vendirhttp.NewSync(ctlconf.DirectoryContentsHTTP{
+		URL:           srv.URL + "/manifest.yml?version=1.2.3#fragment",
+		DisableUnpack: true,
+	}, fakeRefFetcher{})
+
+	tempRoot, err := os.MkdirTemp("", "vendir-http-test")
+	require.NoError(t, err)
+	defer os.RemoveAll(tempRoot)
+
+	dstPath := filepath.Join(tempRoot, "dst")
+	_, err = subject.Sync(dstPath, fakeTempArea{baseDir: tempRoot})
+	require.NoError(t, err)
+
+	bs, err := os.ReadFile(filepath.Join(dstPath, "manifest.yml"))
+	require.NoError(t, err)
+	require.Equal(t, "plain content", string(bs))
+}
+
+func TestSync_UnpacksArchiveWithLongQueryString(t *testing.T) {
+	var archive bytes.Buffer
+	gzipWriter := gzip.NewWriter(&archive)
+	tarWriter := tar.NewWriter(gzipWriter)
+	content := []byte("archived content")
+	require.NoError(t, tarWriter.WriteHeader(&tar.Header{
+		Name: "manifest.yml",
+		Mode: 0600,
+		Size: int64(len(content)),
+	}))
+	_, err := tarWriter.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, tarWriter.Close())
+	require.NoError(t, gzipWriter.Close())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, err := w.Write(archive.Bytes())
+		require.NoError(t, err)
+	}))
+	defer srv.Close()
+
+	const signatureLength = 300
+	longQuery := "X-Amz-Signature=" + strings.Repeat("a", signatureLength)
+	subject := vendirhttp.NewSync(ctlconf.DirectoryContentsHTTP{
+		URL: srv.URL + "/release.tgz?" + longQuery,
+	}, fakeRefFetcher{})
+
+	tempRoot, err := os.MkdirTemp("", "vendir-http-test")
+	require.NoError(t, err)
+	defer os.RemoveAll(tempRoot)
+
+	dstPath := filepath.Join(tempRoot, "dst")
+	_, err = subject.Sync(dstPath, fakeTempArea{baseDir: tempRoot})
+	require.NoError(t, err)
+
+	bs, err := os.ReadFile(filepath.Join(dstPath, "manifest.yml"))
+	require.NoError(t, err)
+	require.Equal(t, "archived content", string(bs))
 }
