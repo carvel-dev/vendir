@@ -186,6 +186,10 @@ func (o *SyncOptions) Run() error {
 		return nil
 	}
 
+	if o.Locked {
+		return nil
+	}
+
 	return newLockConfig.WriteToFile(o.LockFile)
 }
 

@@ -136,6 +136,72 @@ directories:
 	})
 }
 
+func TestGitLockedSyncDoesNotUpdateLockFile(t *testing.T) {
+	const (
+		testFileName = "file"
+		testFilePerm = 0600
+		tagCommand   = "tag"
+		movingTag    = "a-moving"
+	)
+
+	env := BuildEnv(t)
+	vendir := Vendir{t, env.BinaryPath, Logger{}}
+
+	gitSrcPath, err := os.MkdirTemp("", "vendir-e2e-locked-tags-repo")
+	require.NoError(t, err)
+	defer os.RemoveAll(gitSrcPath)
+
+	runGit := func(args ...string) {
+		_, _, err := execGit(args, gitSrcPath)
+		require.NoError(t, err)
+	}
+
+	runGit("init")
+	runGit("config", "user.email", "vendir@example.com")
+	runGit("config", "user.name", "vendir")
+	require.NoError(t, os.WriteFile(filepath.Join(gitSrcPath, testFileName), []byte("first"), testFilePerm))
+	runGit("add", testFileName)
+	runGit("commit", "-m", "first")
+	runGit(tagCommand, "z-pinned")
+	runGit(tagCommand, movingTag)
+
+	dstPath, err := os.MkdirTemp("", "vendir-e2e-locked-tags-dst")
+	require.NoError(t, err)
+	defer os.RemoveAll(dstPath)
+
+	config := fmt.Sprintf(`apiVersion: vendir.k14s.io/v1alpha1
+kind: Config
+directories:
+- path: vendor
+  contents:
+  - path: test
+    git:
+      url: %q
+      ref: z-pinned
+`, gitSrcPath)
+	require.NoError(t, os.WriteFile(filepath.Join(dstPath, "vendir.yml"), []byte(config), testFilePerm))
+
+	_, err = vendir.RunWithOpts([]string{"sync"}, RunOpts{Dir: dstPath})
+	require.NoError(t, err)
+
+	lockPath := filepath.Join(dstPath, "vendir.lock.yml")
+	beforeLockedSync, err := os.ReadFile(lockPath)
+	require.NoError(t, err)
+	require.Contains(t, string(beforeLockedSync), movingTag)
+
+	require.NoError(t, os.WriteFile(filepath.Join(gitSrcPath, testFileName), []byte("second"), testFilePerm))
+	runGit("add", testFileName)
+	runGit("commit", "-m", "second")
+	runGit(tagCommand, "-f", movingTag)
+
+	_, err = vendir.RunWithOpts([]string{"sync", "--locked"}, RunOpts{Dir: dstPath})
+	require.NoError(t, err)
+
+	afterLockedSync, err := os.ReadFile(lockPath)
+	require.NoError(t, err)
+	require.Equal(t, beforeLockedSync, afterLockedSync)
+}
+
 func TestGitCache(t *testing.T) {
 	env := BuildEnv(t)
 	logger := Logger{}
