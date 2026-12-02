@@ -14,7 +14,7 @@ import (
 const (
 	EntireDirPath = "."
 
-	// maxInlineDefaultMode is the largest permission mode allowed for inline defaultMode
+	// maxInlineDefaultMode is the largest mode allowed for inline defaultMode
 	maxInlineDefaultMode = 0777
 )
 
@@ -294,9 +294,11 @@ func (c DirectoryContents) Validate() error {
 	}
 
 	if c.Inline != nil && c.Inline.DefaultMode != nil {
-		if *c.Inline.DefaultMode < 0 || *c.Inline.DefaultMode > maxInlineDefaultMode {
-			return fmt.Errorf("Expected inline defaultMode to be between 0 and 0777 (decimal %d), but was %d",
-				maxInlineDefaultMode, *c.Inline.DefaultMode)
+		mode := *c.Inline.DefaultMode
+		if mode < 0 || mode > maxInlineDefaultMode {
+			return fmt.Errorf("Expected inline defaultMode to be "+
+				"between 0 and 0777 (decimal %d), but was %d",
+				maxInlineDefaultMode, mode)
 		}
 	}
 
