@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	ctlconf "carvel.dev/vendir/pkg/vendir/config"
 	ctlfetch "carvel.dev/vendir/pkg/vendir/fetch"
@@ -93,6 +94,11 @@ func (t *Sync) writeFile(dstPath, subPath string, content string) error {
 
 	parentDir := filepath.Dir(newPath)
 
+	err = ensureNoSymlinkEscape(dstPath, parentDir, newPath)
+	if err != nil {
+		return err
+	}
+
 	err = os.MkdirAll(parentDir, 0700)
 	if err != nil {
 		return fmt.Errorf("Making parent directory '%s': %s", parentDir, err)
@@ -103,5 +109,50 @@ func (t *Sync) writeFile(dstPath, subPath string, content string) error {
 		return fmt.Errorf("Writing file '%s': %s", newPath, err)
 	}
 
+	return nil
+}
+
+// ensureNoSymlinkEscape makes sure writing newPath cannot leave dstPath through
+// a symlink. ScopedPath only checks the path text, so a symlink already present
+// in dstPath (for example from an earlier contents entry) could redirect the write.
+func ensureNoSymlinkEscape(dstPath, parentDir, newPath string) error {
+	realDst, err := filepath.EvalSymlinks(dstPath)
+	if err != nil {
+		return fmt.Errorf("Resolving directory '%s': %s", dstPath, err)
+	}
+	realDst, err = filepath.Abs(realDst)
+	if err != nil {
+		return fmt.Errorf("Abs path: %s", err)
+	}
+
+	// Resolve the deepest ancestor of parentDir that already exists
+	existing := parentDir
+	for {
+		_, err := os.Lstat(existing)
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("Checking '%s': %s", existing, err)
+		}
+		next := filepath.Dir(existing)
+		if next == existing {
+			break
+		}
+		existing = next
+	}
+
+	realExisting, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return fmt.Errorf("Resolving '%s': %s", existing, err)
+	}
+	if realExisting != realDst && !strings.HasPrefix(realExisting, realDst+string(filepath.Separator)) {
+		return fmt.Errorf("Invalid path: '%s' resolves outside of the directory through a symbolic link", newPath)
+	}
+
+	info, err := os.Lstat(newPath)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("Refusing to write '%s': it is a symbolic link", newPath)
+	}
 	return nil
 }
