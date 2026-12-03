@@ -268,3 +268,46 @@ func TestSync_UnpacksArchiveWithLongQueryString(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "archived content", string(bs))
 }
+
+func TestSync_AuthNotSentAfterRedirectToOtherOrigin(t *testing.T) {
+	var gotOther, gotSame string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotOther = r.Header.Get("Authorization")
+		_, _ = w.Write([]byte("content"))
+	}))
+	defer other.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/to-other":
+			http.Redirect(w, r, other.URL+"/file", http.StatusFound)
+		case "/to-same":
+			http.Redirect(w, r, "/file", http.StatusFound)
+		default:
+			gotSame = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte("content"))
+		}
+	}))
+	defer origin.Close()
+
+	secret := ctlconf.Secret{
+		Metadata: ctlconf.GenericMetadata{Name: "auth"},
+		Data:     map[string][]byte{ctlconf.SecretK8sCorev1HTTPBearerTokenKey: []byte("tok")},
+	}
+	sync := func(path string) {
+		subject := vendirhttp.NewSync(ctlconf.DirectoryContentsHTTP{
+			URL:           origin.URL + path,
+			DisableUnpack: true,
+			SecretRef:     &ctlconf.DirectoryContentsLocalRef{Name: "auth"},
+		}, fakeRefFetcher{secrets: map[string]ctlconf.Secret{"auth": secret}})
+		tempRoot := t.TempDir()
+		_, err := subject.Sync(filepath.Join(tempRoot, "dst"), fakeTempArea{baseDir: tempRoot})
+		require.NoError(t, err)
+	}
+
+	sync("/to-other")
+	require.Empty(t, gotOther, "credentials must not follow a redirect to another origin")
+
+	sync("/to-same")
+	require.Equal(t, "Bearer tok", gotSame, "credentials are kept on the same origin")
+}
