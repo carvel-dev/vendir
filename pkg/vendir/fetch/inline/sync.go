@@ -112,10 +112,24 @@ func (t *Sync) writeFile(dstPath, subPath string, content string) error {
 	return nil
 }
 
-// ensureNoSymlinkEscape makes sure writing newPath cannot leave dstPath through
-// a symlink. ScopedPath only checks the path text, so a symlink already present
-// in dstPath (for example from an earlier contents entry) could redirect the write.
+// ensureNoSymlinkEscape makes sure writing newPath cannot leave dstPath
+// through a symlink. ScopedPath only checks the path text, so a symlink
+// already present in dstPath (for example from an earlier contents entry)
+// could redirect the write.
 func ensureNoSymlinkEscape(dstPath, parentDir, newPath string) error {
+	err := ensureResolvedInside(dstPath, parentDir, newPath)
+	if err != nil {
+		return err
+	}
+
+	info, err := os.Lstat(newPath)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("Refusing to write '%s': symbolic link", newPath)
+	}
+	return nil
+}
+
+func ensureResolvedInside(dstPath, parentDir, newPath string) error {
 	realDst, err := filepath.EvalSymlinks(dstPath)
 	if err != nil {
 		return fmt.Errorf("Resolving directory '%s': %s", dstPath, err)
@@ -125,34 +139,40 @@ func ensureNoSymlinkEscape(dstPath, parentDir, newPath string) error {
 		return fmt.Errorf("Abs path: %s", err)
 	}
 
-	// Resolve the deepest ancestor of parentDir that already exists
-	existing := parentDir
-	for {
-		_, err := os.Lstat(existing)
-		if err == nil {
-			break
-		}
-		if !os.IsNotExist(err) {
-			return fmt.Errorf("Checking '%s': %s", existing, err)
-		}
-		next := filepath.Dir(existing)
-		if next == existing {
-			break
-		}
-		existing = next
+	existing, err := deepestExisting(parentDir)
+	if err != nil {
+		return err
 	}
 
 	realExisting, err := filepath.EvalSymlinks(existing)
 	if err != nil {
 		return fmt.Errorf("Resolving '%s': %s", existing, err)
 	}
-	if realExisting != realDst && !strings.HasPrefix(realExisting, realDst+string(filepath.Separator)) {
-		return fmt.Errorf("Invalid path: '%s' resolves outside of the directory through a symbolic link", newPath)
-	}
 
-	info, err := os.Lstat(newPath)
-	if err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("Refusing to write '%s': it is a symbolic link", newPath)
+	inside := realExisting == realDst ||
+		strings.HasPrefix(realExisting, realDst+string(filepath.Separator))
+	if !inside {
+		return fmt.Errorf("Invalid path: '%s' resolves outside of "+
+			"the directory through a symbolic link", newPath)
 	}
 	return nil
+}
+
+// deepestExisting returns the closest ancestor of path (or path itself)
+// that exists.
+func deepestExisting(path string) (string, error) {
+	for {
+		_, err := os.Lstat(path)
+		if err == nil {
+			return path, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("Checking '%s': %s", path, err)
+		}
+		next := filepath.Dir(path)
+		if next == path {
+			return path, nil
+		}
+		path = next
+	}
 }

@@ -13,15 +13,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	dirMode    = 0700
+	fileMode   = 0600
+	targetName = "target"
+)
+
 func TestSyncDoesNotWriteThroughSymlinks(t *testing.T) {
 	root := t.TempDir()
 	dst := filepath.Join(root, "dst")
 	outside := filepath.Join(root, "outside")
-	require.NoError(t, os.MkdirAll(dst, 0700))
-	require.NoError(t, os.MkdirAll(outside, 0700))
+	require.NoError(t, os.MkdirAll(dst, dirMode))
+	require.NoError(t, os.MkdirAll(outside, dirMode))
 	require.NoError(t, os.Symlink(outside, filepath.Join(dst, "linkdir")))
-	require.NoError(t, os.WriteFile(filepath.Join(outside, "target"), []byte("orig"), 0600))
-	require.NoError(t, os.Symlink(filepath.Join(outside, "target"), filepath.Join(dst, "linkfile")))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, targetName), []byte("orig"), fileMode))
+	require.NoError(t, os.Symlink(filepath.Join(outside, targetName), filepath.Join(dst, "linkfile")))
 
 	for _, path := range []string{"linkdir/new/file", "linkdir/file", "linkfile"} {
 		s := inline.NewSync(ctlconf.DirectoryContentsInline{Paths: map[string]string{path: "x"}}, nil)
@@ -33,7 +39,7 @@ func TestSyncDoesNotWriteThroughSymlinks(t *testing.T) {
 	require.True(t, os.IsNotExist(err))
 	_, err = os.Stat(filepath.Join(outside, "file"))
 	require.True(t, os.IsNotExist(err))
-	bs, err := os.ReadFile(filepath.Join(outside, "target"))
+	bs, err := os.ReadFile(filepath.Join(outside, targetName))
 	require.NoError(t, err)
 	require.Equal(t, "orig", string(bs))
 }
