@@ -269,6 +269,11 @@ func TestSync_UnpacksArchiveWithLongQueryString(t *testing.T) {
 	require.Equal(t, "archived content", string(bs))
 }
 
+const (
+	redirectTestDst    = "dst"
+	redirectTestSecret = "auth"
+)
+
 func TestSync_AuthNotSentAfterRedirectToOtherOrigin(t *testing.T) {
 	var gotOther, gotSame string
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -291,17 +296,17 @@ func TestSync_AuthNotSentAfterRedirectToOtherOrigin(t *testing.T) {
 	defer origin.Close()
 
 	secret := ctlconf.Secret{
-		Metadata: ctlconf.GenericMetadata{Name: "auth"},
+		Metadata: ctlconf.GenericMetadata{Name: redirectTestSecret},
 		Data:     map[string][]byte{ctlconf.SecretK8sCorev1HTTPBearerTokenKey: []byte("tok")},
 	}
 	sync := func(path string) {
 		subject := vendirhttp.NewSync(ctlconf.DirectoryContentsHTTP{
 			URL:           origin.URL + path,
 			DisableUnpack: true,
-			SecretRef:     &ctlconf.DirectoryContentsLocalRef{Name: "auth"},
-		}, fakeRefFetcher{secrets: map[string]ctlconf.Secret{"auth": secret}})
+			SecretRef:     &ctlconf.DirectoryContentsLocalRef{Name: redirectTestSecret},
+		}, fakeRefFetcher{secrets: map[string]ctlconf.Secret{redirectTestSecret: secret}})
 		tempRoot := t.TempDir()
-		_, err := subject.Sync(filepath.Join(tempRoot, "dst"), fakeTempArea{baseDir: tempRoot})
+		_, err := subject.Sync(filepath.Join(tempRoot, redirectTestDst), fakeTempArea{baseDir: tempRoot})
 		require.NoError(t, err)
 	}
 

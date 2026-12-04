@@ -4,6 +4,7 @@
 package http
 
 import (
+	"errors"
 	"crypto/sha256"
 	"fmt"
 	"hash"
@@ -225,11 +226,13 @@ func (t *Sync) addAuth(req *http.Request) error {
 // leaves the origin (scheme, host and port) of the original request. Go's
 // default only compares host names, so a redirect to another port or from
 // https to http would still carry the Authorization header.
+const maxRedirects = 10
+
 func newClient() *http.Client {
 	return &http.Client{
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return fmt.Errorf("Stopped after 10 redirects")
+			if len(via) >= maxRedirects {
+				return errors.New("Stopped after too many redirects")
 			}
 			first := via[0].URL
 			if req.URL.Scheme != first.Scheme || req.URL.Host != first.Host {
