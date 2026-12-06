@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/fips140"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -187,14 +188,7 @@ func (v Verification) readObject(ref string) (signedObj, error) {
 
 func (v Verification) extractCommitSignature(obj string) (signedObj, error) {
 	// TODO deal with gpgsig-sha256
-	sectionReader := lineSectionReader{
-		// sig is in the gpgsig key
-		StartLine:   "gpgsig -----BEGIN PGP SIGNATURE-----",
-		EndLine:     " -----END PGP SIGNATURE-----",
-		Description: "PGP SIGNATURE",
-	}
-
-	nonSig, sig, err := sectionReader.Read(obj, true)
+	nonSig, sig, err := commitSignatureSection(obj)
 	if err != nil {
 		return signedObj{}, fmt.Errorf("Expected to find commit signature: %s", err)
 	}
@@ -203,6 +197,80 @@ func (v Verification) extractCommitSignature(obj string) (signedObj, error) {
 	sig = strings.Replace(sig, "\n ", "\n", -1) // indents
 
 	return signedObj{Contents: nonSig, Signature: sig}, nil
+}
+
+// commitSignatureSection removes only the gpgsig header and its continuation
+// lines. Unlike a tag signature, the commit signature can be preceded by a
+// mergetag header whose embedded tag signature has the same indented end
+// marker; that embedded content is part of the signed payload and must be
+// preserved rather than interpreted as the end of gpgsig.
+func commitSignatureSection(obj string) (outside, section string, err error) {
+	parser := commitSignatureParser{}
+	for _, line := range strings.Split(obj, signatureLineBreak) {
+		if err := parser.readLine(line); err != nil {
+			return "", "", err
+		}
+	}
+	return parser.finish()
+}
+
+const (
+	commitSigStartLine = "gpgsig -----BEGIN PGP SIGNATURE-----"
+	commitSigEndLine   = " -----END PGP SIGNATURE-----"
+	signatureLineBreak = "\n"
+)
+
+type commitSignatureParser struct {
+	outsideLines []string
+	sectionLines []string
+	inSection    bool
+	closed       bool
+}
+
+func (p *commitSignatureParser) readLine(line string) error {
+	if p.inSection {
+		return p.readSectionLine(line)
+	}
+	return p.readOutsideLine(line)
+}
+
+func (p *commitSignatureParser) readOutsideLine(line string) error {
+	if line != commitSigStartLine {
+		p.outsideLines = append(p.outsideLines, line)
+		return nil
+	}
+	if len(p.sectionLines) > 0 {
+		return errors.New("Expected section to be closed before opening")
+	}
+	p.inSection = true
+	p.sectionLines = append(p.sectionLines, line)
+	return nil
+}
+
+func (p *commitSignatureParser) readSectionLine(line string) error {
+	if !strings.HasPrefix(line, " ") {
+		return errors.New("Expected signature continuation line to be indented")
+	}
+	p.sectionLines = append(p.sectionLines, line)
+	if line == commitSigEndLine {
+		p.inSection = false
+		p.closed = true
+	}
+	return nil
+}
+
+func (p *commitSignatureParser) finish() (outside, section string, err error) {
+	if p.inSection {
+		return "", "", errors.New("Expected section to be closed before ending")
+	}
+	if !p.closed {
+		return "", "", errors.New(
+			"Expected to find section 'PGP SIGNATURE', but none was found")
+	}
+
+	outside = strings.Join(p.outsideLines, signatureLineBreak)
+	section = strings.Join(p.sectionLines, signatureLineBreak)
+	return outside, section, nil
 }
 
 func (v Verification) extractTagSignature(obj string) (signedObj, error) {

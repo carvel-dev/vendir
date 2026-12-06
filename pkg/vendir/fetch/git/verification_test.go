@@ -53,6 +53,41 @@ iF0EABECAB0WIQSNpoTJgEs/HmLRkJ5eLmKg5upf1wUCaofwhAAKCRBeLmKg5upf
 `
 )
 
+func TestExtractCommitSignatureWithMergeTag(t *testing.T) {
+	obj := strings.Join([]string{
+		"tree 7efcb40c074ff29c8533aa9d58e5adb80c7aaecb",
+		"parent b1cd57ebc50d952a6aee04db1a47b517e3737af6",
+		"parent c02ea1d0079a63f73cad760f59c6d5212094155e",
+		"author Test Signer <signer@example.com> 1796001115 +0000",
+		"committer Test Signer <signer@example.com> 1796001115 +0000",
+		"mergetag object c02ea1d0079a63f73cad760f59c6d5212094155e",
+		" type commit",
+		" tag v1.0.0",
+		" tagger Test Signer <signer@example.com> 1796001115 +0000",
+		" ",
+		" v1.0.0",
+		" -----BEGIN PGP SIGNATURE-----",
+		" ",
+		" tagSignature",
+		" -----END PGP SIGNATURE-----",
+		"gpgsig -----BEGIN PGP SIGNATURE-----",
+		" Version: GnuPG v1",
+		" ",
+		" commitSignature",
+		" -----END PGP SIGNATURE-----",
+		"",
+		"Merge tag 'v1.0.0'",
+	}, "\n")
+
+	got, err := Verification{}.extractCommitSignature(obj)
+	require.NoError(t, err)
+	require.Equal(t, "-----BEGIN PGP SIGNATURE-----\nVersion: GnuPG v1\n\ncommitSignature\n-----END PGP SIGNATURE-----", got.Signature)
+	require.Contains(t, got.Contents, "mergetag object c02ea1d0079a63f73cad760f59c6d5212094155e")
+	require.Equal(t, 1, strings.Count(got.Contents, " -----END PGP SIGNATURE-----"), "the mergetag end marker must remain in the signed payload")
+	require.NotContains(t, got.Contents, "gpgsig -----BEGIN PGP SIGNATURE-----")
+	require.True(t, strings.HasSuffix(got.Contents, "\n\nMerge tag 'v1.0.0'"), "message must remain in the signed payload")
+}
+
 func TestSignatureAlgorithms(t *testing.T) {
 	hash, algo, err := signatureAlgorithms(strings.NewReader(approvedSig))
 	require.NoError(t, err)
