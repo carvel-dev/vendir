@@ -193,17 +193,26 @@ func (t *Git) fetch(dstPath string, tempArea ctlfetch.TempArea, bundle string) e
 		}
 	}
 
-	argss = append(argss, []string{"config", "remote.origin.tagOpt", "--tags"})
-
 	if bundle != "" {
 		argss = append(argss, []string{"bundle", "unbundle", bundle})
 	}
 
+	exactRef := false
 	{
 		fetchArgs := []string{"fetch", "origin"}
-		if strings.HasPrefix(t.opts.Ref, "origin/") {
-			// only fetch the exact ref we're seeking
+		switch {
+		case t.opts.LockedRef:
+			// Only fetch the exact ref from lockfile
+			fetchArgs = append(fetchArgs, t.opts.Ref)
+			exactRef = true
+		case strings.HasPrefix(t.opts.Ref, "origin/"):
+			// Only fetch the exact ref we're seeking
 			fetchArgs = append(fetchArgs, t.opts.Ref[7:])
+			exactRef = true
+		default:
+			// Not an exact ref, fetch all tags
+			argss = append(argss, []string{
+				"config", "remote.origin.tagOpt", "--tags"})
 		}
 		if t.opts.Depth > 0 {
 			fetchArgs = append(fetchArgs, "--depth", strconv.Itoa(t.opts.Depth))
@@ -229,6 +238,10 @@ func (t *Git) fetch(dstPath string, tempArea ctlfetch.TempArea, bundle string) e
 		if err != nil {
 			return err
 		}
+	}
+
+	if exactRef {
+		ref = "FETCH_HEAD"
 	}
 
 	_, _, err = t.cmdRunner.Run([]string{"-c", "advice.detachedHead=false", "checkout", ref}, env, dstPath)
