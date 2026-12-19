@@ -32,6 +32,8 @@ func main() {
 	executedCmd, err := command.ExecuteC()
 	if err != nil {
 		confUI.ErrorLinef("vendir: Error: %v", uierrs.NewMultiLineError(err))
+		// JSON output is buffered and os.Exit skips the deferred flush.
+		confUI.Flush()
 		os.Exit(1)
 	}
 
