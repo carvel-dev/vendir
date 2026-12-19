@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,6 +129,103 @@ func TestGit_Retrieve(t *testing.T) {
 		}, os.Stdout, secretFetcher, runner)
 		_, err := gitRetriever.Retrieve("", &tmpFolder{t}, "")
 		require.ErrorContains(t, err, "Username/password authentication is only supported for https remotes")
+	})
+}
+
+// hasWantedCommand reports whether cmds contains the exact command wanted.
+func hasWantedCommand(cmds [][]string, wanted ...string) bool {
+	for _, args := range cmds {
+		if slices.Equal(args, wanted) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkoutRefArgument extracts the ref argument passed to the "checkout" command.
+func checkoutRefArgument(cmds [][]string) (string, bool) {
+	for _, args := range cmds {
+		for i, a := range args {
+			if a == "checkout" && i+1 < len(args) {
+				return args[i+1], true
+			}
+		}
+	}
+	return "", false
+}
+
+func TestGit_FetchRefHandling(t *testing.T) {
+	t.Run("non origin ref fetches all tags", func(t *testing.T) {
+		runner := &cmdRunnerLocal{commandsToRun: [][]string{}}
+		gitRetriever := git.NewGitWithRunner(config.DirectoryContentsGit{
+			URL: "https://some.git/repo",
+			Ref: "v0.0.1",
+		}, io.Discard, nil, runner)
+		_, err := gitRetriever.Retrieve("", &tmpFolder{t}, "")
+		require.NoError(t, err)
+
+		require.True(t, hasWantedCommand(runner.commandsToRun, "fetch", "origin"),
+			"missing expected plain fetch command without a specific ref")
+		require.True(t, hasWantedCommand(runner.commandsToRun, "config", "remote.origin.tagOpt", "--tags"),
+			"missing expected tagOpt configuration")
+		ref, ok := checkoutRefArgument(runner.commandsToRun)
+		require.True(t, ok, "missing expected checkout command")
+		require.Equal(t, "v0.0.1", ref,
+			"missing name for non-origin ref")
+	})
+
+	t.Run("exact origin ref skips tags when fetching", func(t *testing.T) {
+		runner := &cmdRunnerLocal{commandsToRun: [][]string{}}
+		gitRetriever := git.NewGitWithRunner(config.DirectoryContentsGit{
+			URL: "https://some.git/repo",
+			Ref: "origin/v0.0.1",
+		}, io.Discard, nil, runner)
+		_, err := gitRetriever.Retrieve("", &tmpFolder{t}, "")
+		require.NoError(t, err)
+
+		require.True(t, hasWantedCommand(runner.commandsToRun, "fetch", "origin", "v0.0.1"),
+			"expected fetch to request only the exact ref")
+		require.False(t, hasWantedCommand(runner.commandsToRun, "config", "remote.origin.tagOpt", "--tags"),
+			"got unexpected tag configuration")
+		ref, ok := checkoutRefArgument(runner.commandsToRun)
+		require.True(t, ok, "missing expected checkout command")
+		require.Equal(t, "FETCH_HEAD", ref,
+			"missing expected FETCH_HEAD checkout for exact ref")
+	})
+
+	t.Run("exact origin ref still honors fetch depth", func(t *testing.T) {
+		runner := &cmdRunnerLocal{commandsToRun: [][]string{}}
+		gitRetriever := git.NewGitWithRunner(config.DirectoryContentsGit{
+			URL:   "https://some.git/repo",
+			Ref:   "origin/v0.0.1",
+			Depth: 1,
+		}, io.Discard, nil, runner)
+		_, err := gitRetriever.Retrieve("", &tmpFolder{t}, "")
+		require.NoError(t, err)
+
+		require.True(t, hasWantedCommand(runner.commandsToRun, "fetch", "origin", "v0.0.1", "--depth", "1"),
+			"missing expected depth argument")
+	})
+
+	t.Run("lockfile ref skips tags", func(t *testing.T) {
+		sha := "9f918b5f7cd4289e0cef954e582c3acef262afeb"
+		runner := &cmdRunnerLocal{commandsToRun: [][]string{}}
+		gitRetriever := git.NewGitWithRunner(config.DirectoryContentsGit{
+			URL:       "https://some.git/repo",
+			Ref:       sha,
+			LockedRef: true,
+		}, io.Discard, nil, runner)
+		_, err := gitRetriever.Retrieve("", &tmpFolder{t}, "")
+		require.NoError(t, err)
+
+		require.True(t, hasWantedCommand(runner.commandsToRun, "fetch", "origin", sha),
+			"expected fetch to request only the locked ref")
+		require.False(t, hasWantedCommand(runner.commandsToRun, "config", "remote.origin.tagOpt", "--tags"),
+			"got unexpected tag configuration")
+		ref, ok := checkoutRefArgument(runner.commandsToRun)
+		require.True(t, ok, "missing expected checkout command")
+		require.Equal(t, "FETCH_HEAD", ref,
+			"missing expected FETCH_HEAD checkout for locked ref")
 	})
 }
 

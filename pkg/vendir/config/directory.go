@@ -80,6 +80,8 @@ type DirectoryContentsGit struct {
 	// the fetched commit in the lock file.
 	// +optional
 	DescribeTags *DirectoryContentsDescribeTags `json:"describeTags,omitempty"`
+	// LockedRef indicates Ref is an exact commit coming from the lockfile.
+	LockedRef bool `json:"-"`
 }
 
 // DirectoryContentsDescribeTags holds the glob(7) patterns that are passed
@@ -386,6 +388,7 @@ func (c *DirectoryContentsGit) Lock(lockConfig *LockDirectoryContentsGit) error 
 		return fmt.Errorf("Expected git SHA to be non-empty")
 	}
 	c.Ref = lockConfig.SHA
+	c.LockedRef = true
 	return nil
 }
 
