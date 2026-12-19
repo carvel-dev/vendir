@@ -13,6 +13,9 @@ import (
 
 const (
 	EntireDirPath = "."
+
+	// maxInlineDefaultMode is the largest mode allowed for inline defaultMode
+	maxInlineDefaultMode = 0777
 )
 
 var (
@@ -215,6 +218,9 @@ type DirectoryContentsDirectory struct {
 type DirectoryContentsInline struct {
 	Paths     map[string]string               `json:"paths,omitempty"`
 	PathsFrom []DirectoryContentsInlineSource `json:"pathsFrom,omitempty"`
+	// DefaultMode is the permission bits (e.g. 0755) of the files written
+	// from paths and pathsFrom. Defaults to 0600.
+	DefaultMode *int32 `json:"defaultMode,omitempty"`
 }
 
 type DirectoryContentsInlineSource struct {
@@ -302,6 +308,15 @@ func (c DirectoryContents) Validate() error {
 	}
 	if len(srcTypes) > 1 {
 		return fmt.Errorf("Expected exactly one directory contents type to be specified (multiple found: %s)", strings.Join(srcTypes, ", "))
+	}
+
+	if c.Inline != nil && c.Inline.DefaultMode != nil {
+		mode := *c.Inline.DefaultMode
+		if mode < 0 || mode > maxInlineDefaultMode {
+			return fmt.Errorf("Expected inline defaultMode to be "+
+				"between 0 and 0777 (decimal %d), but was %d",
+				maxInlineDefaultMode, mode)
+		}
 	}
 
 	// entire dir path is allowed for contents
