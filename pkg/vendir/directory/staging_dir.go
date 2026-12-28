@@ -77,18 +77,29 @@ func (d StagingDir) CopyExistingFiles(rootDir string, stagingPath string, ignore
 
 	// Consider WalkDir in the future for efficiency (Go 1.16)
 	// Walk root path above to determine files that can be ignored
-	err := filepath.Walk(rootPath, func(path string, _ os.FileInfo, err error) error {
+	ignoredDirPrefix := ""
+	err := filepath.Walk(rootPath, func(
+		path string, info os.FileInfo, err error,
+	) error {
 		if err != nil {
 			return err
 		}
 
 		// Verify that the path should be ignored
-		ignored, err := isPathIgnored(path, ip)
-		if err != nil {
-			return err
+		// (everything inside of an ignored directory is ignored as well)
+		ignored := ignoredDirPrefix != "" &&
+			strings.HasPrefix(path, ignoredDirPrefix)
+		if !ignored {
+			ignored, err = isPathIgnored(path, ip)
+			if err != nil {
+				return err
+			}
+			if ignored && info.IsDir() {
+				ignoredDirPrefix = path + string(filepath.Separator)
+			}
 		}
 
-		if !ignored {
+		if !ignored || info.IsDir() {
 			return nil
 		}
 
@@ -243,6 +254,11 @@ func copyFile(src, dst string) error {
 	_, err = io.Copy(dstFile, srcFile)
 	if err != nil {
 		return fmt.Errorf("Copying into dst file: %s", err)
+	}
+
+	err = os.Chmod(dst, sourceFileStat.Mode().Perm())
+	if err != nil {
+		return fmt.Errorf("Setting mode of file '%s': %s", dst, err)
 	}
 
 	return nil
