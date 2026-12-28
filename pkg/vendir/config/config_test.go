@@ -373,3 +373,28 @@ directories:
 		require.ErrorContains(t, err, "defaultMode")
 	})
 }
+
+func TestUseDirectoryKeepsOtherOptions(t *testing.T) {
+	permissions := os.FileMode(configFileMode)
+	contents := config.DirectoryContents{
+		Path:         "app",
+		Lazy:         true,
+		IncludePaths: []string{"include"},
+		ExcludePaths: []string{"exclude"},
+		IgnorePaths:  []string{"ignore"},
+		LegalPaths:   &[]string{"legal"},
+		NewRootPath:  "new-root",
+		Permissions:  &permissions,
+	}
+
+	expected := contents
+	expected.Directory = &config.DirectoryContentsDirectory{Path: "local-dir"}
+
+	contents.Git = &config.DirectoryContentsGit{URL: "https://example.com/repo"}
+	conf := config.Config{Directories: []config.Directory{
+		{Path: "vendor", Contents: []config.DirectoryContents{contents}},
+	}}
+
+	require.NoError(t, conf.UseDirectory("vendor/app", "local-dir"))
+	require.Equal(t, expected, conf.Directories[0].Contents[0])
+}
