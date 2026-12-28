@@ -185,6 +185,8 @@ func (c Config) UseDirectory(path, dirPath string) error {
 				ExcludePaths: con.ExcludePaths,
 				IgnorePaths:  con.IgnorePaths,
 				LegalPaths:   con.LegalPaths,
+				NewRootPath:  con.NewRootPath,
+				Permissions:  con.Permissions,
 				Lazy:         con.Lazy,
 			}
 			dir.Contents[j] = newCon
