@@ -277,7 +277,7 @@ func (c Config) checkOverlappingPaths() error {
 
 	paths := []string{}
 	for _, dir := range c.Directories {
-		paths = append(paths, dir.Path)
+		paths = append(paths, filepath.Clean(dir.Path))
 	}
 
 	if err := checkPaths(paths); err != nil {

@@ -69,6 +69,32 @@ directories:
 `,
 		},
 		{
+			name:        "directories-paths-trailing-slash",
+			description: "syncing config with overlapping directories after cleaning paths",
+			yaml: `
+apiVersion: vendir.k14s.io/v1alpha1
+kind: Config
+directories:
+- path: vendor/foo
+  contents:
+  - path: .
+    inline:
+      paths:
+        child.txt: child
+- path: vendor/
+  contents:
+  - path: bar
+    inline:
+      paths:
+        parent.txt: parent
+`,
+			expectedErr: `vendir: Error: Parsing resource config '-':
+  Unmarshaling config:
+    Validating config:
+      Expected to not manage overlapping paths: 'vendor/foo' and 'vendor'
+`,
+		},
+		{
 			name:        "same-directories-paths",
 			description: "syncing config with the same directories paths",
 			yaml: `
