@@ -4,6 +4,7 @@
 package http
 
 import (
+	"errors"
 	"crypto/sha256"
 	"fmt"
 	"hash"
@@ -101,7 +102,7 @@ func (t *Sync) downloadFile(dst io.Writer) error {
 		return fmt.Errorf("Adding auth to request: %s", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := newClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("Initiating URL download: %s", err)
 	}
@@ -219,4 +220,25 @@ func (t *Sync) addAuth(req *http.Request) error {
 	}
 
 	return nil
+}
+
+// newClient returns a client that stops sending credentials once a redirect
+// leaves the origin (scheme, host and port) of the original request. Go's
+// default only compares host names, so a redirect to another port or from
+// https to http would still carry the Authorization header.
+const maxRedirects = 10
+
+func newClient() *http.Client {
+	return &http.Client{
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirects {
+				return errors.New("Stopped after too many redirects")
+			}
+			first := via[0].URL
+			if req.URL.Scheme != first.Scheme || req.URL.Host != first.Host {
+				req.Header.Del("Authorization")
+			}
+			return nil
+		},
+	}
 }
