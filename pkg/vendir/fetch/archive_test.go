@@ -339,3 +339,74 @@ func TestArchiveUnpackZip(t *testing.T) {
 			"nested content")
 	})
 }
+
+func TestArchiveUnpackRejectsPathTraversal(t *testing.T) {
+	t.Run("Rejects tar file entries outside destination", func(t *testing.T) {
+		tmpDir, dstPath := setupTestDir(t)
+		tarPath := filepath.Join(tmpDir, "test.tar")
+		createTar(t, tarPath, []ArchiveEntry{
+			{Name: "../evil.txt", Type: tar.TypeReg, Content: "escape"},
+		}, TarOptions{})
+
+		unpacked, err := ctlfetch.NewArchive(tarPath, false, "").Unpack(dstPath)
+		require.True(t, unpacked)
+		require.Error(t, err)
+		require.NoFileExists(t, filepath.Join(tmpDir, "evil.txt"))
+	})
+
+	t.Run("Rejects zip file entries outside destination", func(t *testing.T) {
+		tmpDir, dstPath := setupTestDir(t)
+		zipPath := filepath.Join(tmpDir, "test.zip")
+		createZip(t, zipPath, []ArchiveEntry{
+			{Name: "../evil.txt", Type: tar.TypeReg, Content: "escape"},
+		})
+
+		unpacked, err := ctlfetch.NewArchive(zipPath, false, "").Unpack(dstPath)
+		require.True(t, unpacked)
+		require.Error(t, err)
+		require.NoFileExists(t, filepath.Join(tmpDir, "evil.txt"))
+	})
+
+	t.Run("Rejects symlinks targeting paths outside destination", func(t *testing.T) {
+		tmpDir, dstPath := setupTestDir(t)
+		tarPath := filepath.Join(tmpDir, "test.tar")
+		createTar(t, tarPath, []ArchiveEntry{
+			{Name: "link", Type: tar.TypeSymlink, Linkname: "../outside.txt"},
+		}, TarOptions{})
+
+		unpacked, err := ctlfetch.NewArchive(tarPath, false, "").Unpack(dstPath)
+		require.True(t, unpacked)
+		require.Error(t, err)
+		require.NoFileExists(t, filepath.Join(dstPath, "link"))
+	})
+
+	t.Run("Rejects symlink targets resolved through parent symlinks", func(t *testing.T) {
+		tmpDir, dstPath := setupTestDir(t)
+		tarPath := filepath.Join(tmpDir, "test.tar")
+		createTar(t, tarPath, []ArchiveEntry{
+			{Name: "parent", Type: tar.TypeSymlink, Linkname: "."},
+			{Name: "parent/link", Type: tar.TypeSymlink, Linkname: "../outside.txt"},
+		}, TarOptions{})
+
+		unpacked, err := ctlfetch.NewArchive(tarPath, false, "").Unpack(dstPath)
+		require.True(t, unpacked)
+		require.Error(t, err)
+	})
+
+	t.Run("Rejects file writes through pre-existing outside symlinks", func(t *testing.T) {
+		tmpDir, dstPath := setupTestDir(t)
+		outsidePath := filepath.Join(tmpDir, "outside")
+		require.NoError(t, os.Mkdir(outsidePath, defaultDirMode))
+		require.NoError(t, os.Symlink(outsidePath, filepath.Join(dstPath, "link")))
+
+		tarPath := filepath.Join(tmpDir, "test.tar")
+		createTar(t, tarPath, []ArchiveEntry{
+			{Name: "link/evil.txt", Type: tar.TypeReg, Content: "escape"},
+		}, TarOptions{})
+
+		unpacked, err := ctlfetch.NewArchive(tarPath, false, "").Unpack(dstPath)
+		require.True(t, unpacked)
+		require.Error(t, err)
+		require.NoFileExists(t, filepath.Join(outsidePath, "evil.txt"))
+	})
+}
